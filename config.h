@@ -23,7 +23,7 @@ static int enableautoswallow = 1;
 static const Rule rules[] = {
     /* app_id  title  tags  isfloat  isterm  noswallow  monitor  width%  height% */
     { "footclient", NULL, 0, 0, 1, 0, -1, 0, 0 },
-	{ "codexclaude", NULL, 0, 1, 0, 1, -1, 70, 70 },
+	{ "brenbots", NULL, 0, 1, 0, 1, -1, 70, 70 },
 	{ "Vncviewer", NULL, 1 << 9, 0, 0, 0, -1, 0, 0 },
 };
 
@@ -107,7 +107,7 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 
 /* commands */
 static const char *term[]            = { "footclient", NULL };
-static const char *codexclaude[]     = { "codexclaude", NULL };
+static const char *brenbots[]        = { "brenbots", NULL };
 static const char *lf[]              = { "footclient", "lf", NULL };
 static const char *btop[]            = { "footclient", "btop", NULL };
 static const char *tofi[]            = { "sh", "-c", "tofi-run | xargs -r sh -c", NULL };
@@ -128,7 +128,7 @@ static const char *screenshots[]     = { "/home/bren/.local/bin/screenshots", NU
 static const Key keys[] = {
 	/* modifier                  key                 function          argument */
 	{ MODKEY,                    XKB_KEY_Return,     spawn,            {.v = term} },
-	{ MODKEY,                    XKB_KEY_c,          spawn,            {.v = codexclaude} },
+	{ MODKEY,                    XKB_KEY_c,          spawn,            {.v = brenbots} },
     { MODKEY,                    XKB_KEY_e,          spawn,            {.v = lf} },
     { MODKEY,                    XKB_KEY_Tab,        spawn,            {.v = tofi} },
 	{ MODKEY,                    XKB_KEY_b,          spawn,            {.v = brave} },
