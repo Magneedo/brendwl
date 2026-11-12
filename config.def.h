@@ -24,6 +24,7 @@ static const Rule rules[] = {
     /* app_id  title  tags  isfloat  isterm  noswallow  monitor  width%  height% */
     { "footclient", NULL, 0, 0, 1, 0, -1, 0, 0 },
 	{ "brenbots", NULL, 0, 1, 0, 1, -1, 70, 70 },
+	{ "brentv", NULL, 0, 0, 1, 0, -1, 0, 0 },
 };
 
 /* layout(s) */
