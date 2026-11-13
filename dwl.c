@@ -2146,7 +2146,7 @@ printstatus(void)
 	wl_list_for_each(m, &mons, link) {
 		occ = urg = 0;
 		wl_list_for_each(c, &clients, link) {
-			if (c->mon != m)
+			if (c->mon != m || c->swallowedby)
 				continue;
 			occ |= c->tags;
 			if (c->isurgent)
