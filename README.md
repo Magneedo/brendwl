@@ -1,7 +1,7 @@
 # brendwl
 
 bren's build of [dwl](https://codeberg.org/dwl/dwl), the dwm-like Wayland
-compositor. It is dwl 0.8 (wlroots 0.19) with a few patches and a personal
+compositor. It is dwl 0.9 (wlroots 0.20) with a few patches and a personal
 `config.h`.
 
 ## What it changes
@@ -25,7 +25,7 @@ compositor. It is dwl 0.8 (wlroots 0.19) with a few patches and a personal
 
 ## Build and install
 
-You need wlroots 0.19, wayland, wayland-protocols, libinput, xkbcommon,
+You need wlroots 0.20, wayland, wayland-protocols, libinput, xkbcommon,
 pkg-config, and libxcb with xcb-icccm for XWayland.
 
 ```sh
