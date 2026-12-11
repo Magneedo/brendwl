@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -2304,6 +2305,20 @@ pointerfocus(Client *c, LayerSurface *l, struct wlr_surface *surface, double sx,
 	wlr_seat_pointer_notify_motion(seat, time, sx, sy);
 }
 
+/* Window metadata must stay on one line of the status pipe. */
+static void
+printfield(const char *s)
+{
+	size_t n;
+
+	while ((n = strcspn(s, "\r\n")), s[n]) {
+		fwrite(s, 1, n, stdout);
+		putchar(' ');
+		s += n + 1;
+	}
+	fputs(s, stdout);
+}
+
 void
 printstatus(void)
 {
@@ -2321,8 +2336,12 @@ printstatus(void)
 				urg |= c->tags;
 		}
 		if ((c = focustop(m))) {
-			printf("%s title %s\n", m->wlr_output->name, client_get_title(c));
-			printf("%s appid %s\n", m->wlr_output->name, client_get_appid(c));
+			printf("%s title ", m->wlr_output->name);
+			printfield(client_get_title(c));
+			putchar('\n');
+			printf("%s appid ", m->wlr_output->name);
+			printfield(client_get_appid(c));
+			putchar('\n');
 			printf("%s fullscreen %d\n", m->wlr_output->name, c->isfullscreen);
 			printf("%s floating %d\n", m->wlr_output->name, c->isfloating);
 			sel = c->tags;
@@ -2342,8 +2361,10 @@ printstatus(void)
 	/* Application IDs on the selected monitor's visible tags. */
 	printf("visible");
 	wl_list_for_each(c, &clients, link) {
-		if (!locked && VISIBLEON(c, selmon))
-			printf(" %s", client_get_appid(c));
+		if (!locked && VISIBLEON(c, selmon)) {
+			putchar(' ');
+			printfield(client_get_appid(c));
+		}
 	}
 	printf("\n");
 	fflush(stdout);
@@ -2989,28 +3010,20 @@ termforwin(Client *c)
 {
 	Client *p;
 	pid_t pid;
-	pid_t pids[32];
-	size_t i, pids_len;
+	size_t i;
 
 	if (!c->pid || c->isterm)
 		return NULL;
 
-	/* Get all parent pids */
-	pids_len = 0;
+	/* Stop reading /proc at the closest eligible terminal. */
 	pid = c->pid;
-	while (pids_len < LENGTH(pids)) {
-		pid = parentpid(pid);
-		if (!pid)
+	for (i = 0; i < 32; i++) {
+		if (!(pid = parentpid(pid)))
 			break;
-		pids[pids_len++] = pid;
-	}
-
-	/* Find closest parent */
-	for (i = 0; i < pids_len; i++) {
 		wl_list_for_each(p, &clients, link) {
 			if (!p->pid || !p->isterm || p->swallowedby || !p->mon)
 				continue;
-			if (pids[i] == p->pid)
+			if (pid == p->pid)
 				return p;
 		}
 	}
