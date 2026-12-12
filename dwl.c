@@ -3008,24 +3008,32 @@ tagmon(const Arg *arg)
 Client *
 termforwin(Client *c)
 {
-	Client *p;
+	Client *p, *match, *focused;
 	pid_t pid;
-	size_t i;
+	size_t i, count;
 
 	if (!c->pid || c->isterm)
 		return NULL;
 
 	/* Stop reading /proc at the closest eligible terminal. */
+	focused = focustop(selmon);
 	pid = c->pid;
 	for (i = 0; i < 32; i++) {
 		if (!(pid = parentpid(pid)))
 			break;
+		/* A terminal server can own windows on several tags. */
+		match = NULL;
+		count = 0;
 		wl_list_for_each(p, &clients, link) {
-			if (!p->pid || !p->isterm || p->swallowedby || !p->mon)
+			if (pid != p->pid || !p->isterm || p->swallowedby || !p->mon)
 				continue;
-			if (pid == p->pid)
+			if (p == focused)
 				return p;
+			match = p;
+			count++;
 		}
+		if (count)
+			return count == 1 ? match : NULL;
 	}
 
 	return NULL;
