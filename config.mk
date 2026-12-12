@@ -33,6 +33,9 @@ XLIBS = xcb xcb-icccm
 # gmake default 'CC=c99', we use cc.
 CC = cc
 
-# Local optimized build
-CFLAGS = -O2 -march=native -pipe -fomit-frame-pointer -flto=auto
-LDFLAGS = -Wl,-O1,--as-needed -flto=auto
+# Local optimized build, with the hardening Arch's makepkg gives packages:
+# checked libc calls, stack clash and control-flow protection, full RELRO.
+CPPFLAGS = -D_FORTIFY_SOURCE=3
+CFLAGS = -O2 -march=native -pipe -fomit-frame-pointer -flto=auto \
+	-fstack-clash-protection -fcf-protection
+LDFLAGS = -Wl,-O1,--as-needed,-z,relro,-z,now -flto=auto

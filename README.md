@@ -37,7 +37,9 @@ doas make install
 [dotfiles](https://github.com/Magneedo/dotfiles) and two of them use paths
 under `/home/bren`. For your own setup, start from `config.def.h`: delete
 `config.h`, run `make`, and edit the copy it creates. `config.mk` builds with
-`-march=native`, so build on the machine that runs it.
+`-march=native`, so build on the machine that runs it, and with the hardening
+flags Arch's packages get (fortified libc calls, stack clash and control-flow
+protection, full RELRO).
 
 ## Use
 
