@@ -59,6 +59,7 @@
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_tearing_control_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
@@ -129,6 +130,8 @@ struct Client {
 	struct wl_list flink;
 	struct wlr_box prev; /* layout-relative, includes border */
 	struct wlr_box bounds; /* only width and height are used */
+	struct wlr_box clip;
+	int min_w, min_h, max_w, max_h;
 	union {
 		struct wlr_xdg_surface *xdg;
 		struct wlr_xwayland_surface *xwayland;
@@ -231,6 +234,7 @@ struct Monitor {
 	int nmaster;
 	char ltsymbol[16];
 	int asleep;
+	int tearing_failed;
 };
 
 typedef struct {
@@ -241,6 +245,7 @@ typedef struct {
 	const Layout *lt;
 	enum wl_output_transform rr;
 	int x, y;
+	int vrr;
 } MonitorRule;
 
 typedef struct {
@@ -416,6 +421,7 @@ static struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
 static struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
 static struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
 static struct wlr_output_power_manager_v1 *power_mgr;
+static struct wlr_tearing_control_manager_v1 *tearing_control_mgr;
 static struct wlr_ext_foreign_toplevel_list_v1 *foreign_toplevel_list;
 static struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *ext_foreign_toplevel_image_capture_source_manager_v1;
 
@@ -786,6 +792,23 @@ capturerequest(struct wl_listener *listener, void *data)
 	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
 	Client *view = request->toplevel_handle->data;
 
+	if (!view || !client_surface(view)->mapped)
+		return;
+
+	if (!view->image_capture_scene) {
+		view->image_capture_scene = wlr_scene_create();
+		if (!view->image_capture_scene)
+			return;
+		if (view->type == XDGShell)
+			view->capture.image_capture_tree = wlr_scene_xdg_surface_create(
+					&view->image_capture_scene->tree, view->surface.xdg);
+#ifdef XWAYLAND
+		else
+			view->capture.image_capture_scene_surface = wlr_scene_surface_create(
+					&view->image_capture_scene->tree, view->surface.xwayland->surface);
+#endif
+	}
+
 	if (!view->image_capture_source) {
 		view->image_capture_source = wlr_ext_image_capture_source_v1_create_with_scene_node(
 				&view->image_capture_scene->tree.node, event_loop, alloc, drw);
@@ -1017,6 +1040,26 @@ commitnotify(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	if (!c->mon || !client_surface(c)->mapped)
+		return;
+
+	if (!c->isfloating || c->isfullscreen) {
+		struct wlr_xdg_toplevel_state *state = &c->surface.xdg->toplevel->current;
+		struct wlr_box clip;
+		int w = c->geom.width - 2 * (int)c->bw;
+		int h = c->geom.height - 2 * (int)c->bw;
+
+		client_get_clip(c, &clip);
+		if (w == state->width && h == state->height
+				&& wlr_box_equal(&clip, &c->clip)
+				&& (c->isfullscreen || (
+					state->min_width == c->min_w
+					&& state->min_height == c->min_h
+					&& state->max_width == c->max_w
+					&& state->max_height == c->max_h)))
+			return;
+	}
+
 	resize(c, c->geom, (c->isfloating && !c->isfullscreen));
 }
 
@@ -1178,6 +1221,7 @@ createmon(struct wl_listener *listener, void *data)
 	struct wlr_output *wlr_output = data;
 	const MonitorRule *r;
 	size_t i;
+	int vrr = 0, committed = 0;
 	struct wlr_output_state state;
 	Monitor *m;
 
@@ -1204,6 +1248,7 @@ createmon(struct wl_listener *listener, void *data)
 			strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, LENGTH(m->ltsymbol));
 			wlr_output_state_set_scale(&state, r->scale);
 			wlr_output_state_set_transform(&state, r->rr);
+			vrr = r->vrr;
 			break;
 		}
 	}
@@ -1220,7 +1265,16 @@ createmon(struct wl_listener *listener, void *data)
 	LISTEN(&wlr_output->events.request_state, &m->request_state, requestmonstate);
 
 	wlr_output_state_set_enabled(&state, 1);
-	wlr_output_commit_state(wlr_output, &state);
+	if (vrr && wlr_output->adaptive_sync_supported) {
+		wlr_output_state_set_adaptive_sync_enabled(&state, 1);
+		committed = wlr_output_test_state(wlr_output, &state)
+				&& wlr_output_commit_state(wlr_output, &state);
+	}
+	if (!committed) {
+		state.adaptive_sync_enabled = false;
+		state.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+		wlr_output_commit_state(wlr_output, &state);
+	}
 	wlr_output_state_finish(&state);
 
 	wl_list_insert(&mons, &m->link);
@@ -1956,14 +2010,6 @@ mapnotify(struct wl_listener *listener, void *data)
 	c->foreign_toplevel_handle = wlr_ext_foreign_toplevel_handle_v1_create(
 			foreign_toplevel_list, &foreign_toplevel_state);
 	c->foreign_toplevel_handle->data = c;
-	c->image_capture_scene = wlr_scene_create();
-	if (c->type == XDGShell)
-		c->capture.image_capture_tree = wlr_scene_xdg_surface_create(&c->image_capture_scene->tree, c->surface.xdg);
-#ifdef XWAYLAND
-	else
-		c->capture.image_capture_scene_surface = wlr_scene_surface_create(&c->image_capture_scene->tree, c->surface.xwayland->surface);
-#endif
-
 
 	/* Set initial monitor, tags, floating status, and focus:
 	 * we always consider floating, clients that have parent and thus
@@ -2400,13 +2446,38 @@ rendermon(struct wl_listener *listener, void *data)
 	/* This function is called every time an output is ready to display a frame,
 	 * generally at the output's refresh rate (e.g. 60Hz). */
 	Monitor *m = wl_container_of(listener, m, frame);
+	Client *c;
 	struct timespec now;
 
 	if (!wlr_scene_output_needs_frame(m->scene_output)) {
 		return;
 	}
 
-	wlr_scene_output_commit(m->scene_output, NULL);
+	if (!locked && !m->tearing_failed && tearing_control_mgr
+			&& (c = focustop(m)) && c->isfullscreen
+			&& wlr_tearing_control_manager_v1_surface_hint_from_surface(
+				tearing_control_mgr, client_surface(c))
+				== WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC) {
+		struct wlr_output_state pending;
+
+		wlr_output_state_init(&pending);
+		if (wlr_scene_output_build_state(m->scene_output, &pending, NULL)) {
+			pending.tearing_page_flip = true;
+			if (!wlr_output_test_state(m->wlr_output, &pending))
+				pending.tearing_page_flip = false;
+			if (!wlr_output_commit_state(m->wlr_output, &pending)
+					&& pending.tearing_page_flip) {
+				/* Retry on the next frame without async flips on this output. */
+				m->tearing_failed = 1;
+				wlr_output_state_finish(&pending);
+				wlr_output_schedule_frame(m->wlr_output);
+				return;
+			}
+		}
+		wlr_output_state_finish(&pending);
+	} else {
+		wlr_scene_output_commit(m->scene_output, NULL);
+	}
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(m->scene_output, &now);
 }
@@ -2469,6 +2540,14 @@ resize(Client *c, struct wlr_box geo, int interact)
 	client_set_size(c, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw);
 	client_get_clip(c, &clip);
 	wlr_scene_subsurface_tree_set_clip(&c->scene_surface->node, &clip);
+	c->clip = clip;
+	if (!c->isfullscreen && c->type == XDGShell) {
+		struct wlr_xdg_toplevel_state *state = &c->surface.xdg->toplevel->current;
+		c->min_w = state->min_width;
+		c->min_h = state->min_height;
+		c->max_w = state->max_width;
+		c->max_h = state->max_height;
+	}
 }
 
 void
@@ -2761,6 +2840,7 @@ setup(void)
 
 	power_mgr = wlr_output_power_manager_v1_create(dpy);
 	wl_signal_add(&power_mgr->events.set_mode, &output_power_mgr_set_mode);
+	tearing_control_mgr = wlr_tearing_control_manager_v1_create(dpy, 1);
 
 	/* Creates an output layout, which is a wlroots utility for working with an
 	 * arrangement of screens in a physical layout. */
@@ -3201,15 +3281,16 @@ unmapnotify(struct wl_listener *listener, void *data)
 		wlr_ext_foreign_toplevel_handle_v1_destroy(c->foreign_toplevel_handle);
 		c->foreign_toplevel_handle = NULL;
 	}
+	if (c->image_capture_scene) {
 #ifdef XWAYLAND
-	if (c->type != XDGShell && c->capture.image_capture_scene_surface) {
-		wlr_scene_node_destroy(&c->capture.image_capture_scene_surface->buffer->node);
-		c->capture.image_capture_scene_surface = NULL;
-	}
+		if (c->type != XDGShell && c->capture.image_capture_scene_surface) {
+			wlr_scene_node_destroy(&c->capture.image_capture_scene_surface->buffer->node);
+			c->capture.image_capture_scene_surface = NULL;
+		}
 #endif
-
-	wlr_scene_node_destroy(&c->image_capture_scene->tree.node);
-	c->image_capture_scene = NULL;
+		wlr_scene_node_destroy(&c->image_capture_scene->tree.node);
+		c->image_capture_scene = NULL;
+	}
 	c->image_capture_source = NULL;
 	wlr_scene_node_destroy(&c->scene->node);
 	client_surface(c)->data = NULL;

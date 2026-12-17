@@ -19,6 +19,9 @@ compositor. It is dwl 0.9 (wlroots 0.20) with a few patches and a personal
 - **Virtual input.** The seat keeps its keyboard when a virtual keyboard goes
   away, and the pointer target is looked up again after the cursor moves, so
   remote and scripted input keeps working.
+- **VRR and tearing control.** Monitor rules can enable adaptive sync on panels
+  that support it (on for `eDP-1`), and fullscreen clients requesting
+  `wp_tearing_control_v1` async flips tear when the display backend allows it.
 - **Ten tags**, a 3 px border and stock dwl colors (`#222222`, `#444444`,
   `#005577`).
 - XWayland is on.
