@@ -234,6 +234,7 @@ struct Monitor {
 	int nmaster;
 	char ltsymbol[16];
 	int asleep;
+	int tearing_failed;
 };
 
 typedef struct {
@@ -796,6 +797,8 @@ capturerequest(struct wl_listener *listener, void *data)
 
 	if (!view->image_capture_scene) {
 		view->image_capture_scene = wlr_scene_create();
+		if (!view->image_capture_scene)
+			return;
 		if (view->type == XDGShell)
 			view->capture.image_capture_tree = wlr_scene_xdg_surface_create(
 					&view->image_capture_scene->tree, view->surface.xdg);
@@ -1218,7 +1221,7 @@ createmon(struct wl_listener *listener, void *data)
 	struct wlr_output *wlr_output = data;
 	const MonitorRule *r;
 	size_t i;
-	int vrr = 0;
+	int vrr = 0, committed = 0;
 	struct wlr_output_state state;
 	Monitor *m;
 
@@ -1264,12 +1267,14 @@ createmon(struct wl_listener *listener, void *data)
 	wlr_output_state_set_enabled(&state, 1);
 	if (vrr && wlr_output->adaptive_sync_supported) {
 		wlr_output_state_set_adaptive_sync_enabled(&state, 1);
-		if (!wlr_output_test_state(wlr_output, &state)) {
-			state.adaptive_sync_enabled = false;
-			state.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
-		}
+		committed = wlr_output_test_state(wlr_output, &state)
+				&& wlr_output_commit_state(wlr_output, &state);
 	}
-	wlr_output_commit_state(wlr_output, &state);
+	if (!committed) {
+		state.adaptive_sync_enabled = false;
+		state.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+		wlr_output_commit_state(wlr_output, &state);
+	}
 	wlr_output_state_finish(&state);
 
 	wl_list_insert(&mons, &m->link);
@@ -2441,14 +2446,15 @@ rendermon(struct wl_listener *listener, void *data)
 	/* This function is called every time an output is ready to display a frame,
 	 * generally at the output's refresh rate (e.g. 60Hz). */
 	Monitor *m = wl_container_of(listener, m, frame);
-	Client *c = focustop(m);
+	Client *c;
 	struct timespec now;
 
 	if (!wlr_scene_output_needs_frame(m->scene_output)) {
 		return;
 	}
 
-	if (c && c->isfullscreen && tearing_control_mgr
+	if (!locked && !m->tearing_failed && tearing_control_mgr
+			&& (c = focustop(m)) && c->isfullscreen
 			&& wlr_tearing_control_manager_v1_surface_hint_from_surface(
 				tearing_control_mgr, client_surface(c))
 				== WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC) {
@@ -2459,7 +2465,14 @@ rendermon(struct wl_listener *listener, void *data)
 			pending.tearing_page_flip = true;
 			if (!wlr_output_test_state(m->wlr_output, &pending))
 				pending.tearing_page_flip = false;
-			wlr_output_commit_state(m->wlr_output, &pending);
+			if (!wlr_output_commit_state(m->wlr_output, &pending)
+					&& pending.tearing_page_flip) {
+				/* Retry on the next frame without async flips on this output. */
+				m->tearing_failed = 1;
+				wlr_output_state_finish(&pending);
+				wlr_output_schedule_frame(m->wlr_output);
+				return;
+			}
 		}
 		wlr_output_state_finish(&pending);
 	} else {
