@@ -486,12 +486,15 @@ static void associatex11(struct wl_listener *listener, void *data);
 static void configurex11(struct wl_listener *listener, void *data);
 static void createnotifyx11(struct wl_listener *listener, void *data);
 static void dissociatex11(struct wl_listener *listener, void *data);
+static void selectionx11(struct wl_listener *listener, void *data);
 static void setgeometryx11(struct wl_listener *listener, void *data);
 static void sethints(struct wl_listener *listener, void *data);
 static void xwaylandready(struct wl_listener *listener, void *data);
 static struct wl_listener new_xwayland_surface = {.notify = createnotifyx11};
 static struct wl_listener xwayland_ready = {.notify = xwaylandready};
+static struct wl_listener set_selection_x11 = {.notify = selectionx11};
 static struct wlr_xwayland *xwayland;
+static int selunread; /* selection set while no X11 client could read it */
 #endif
 
 /* configuration, allows nested code to access above variables */
@@ -939,6 +942,7 @@ cleanuplisteners(void)
 #ifdef XWAYLAND
 	wl_list_remove(&new_xwayland_surface.link);
 	wl_list_remove(&xwayland_ready.link);
+	wl_list_remove(&set_selection_x11.link);
 #endif
 }
 
@@ -1676,6 +1680,15 @@ focusclient(Client *c, int lift)
 
 	/* Activate the new client */
 	client_activate_surface(client_surface(c), 1);
+
+#ifdef XWAYLAND
+	/* Offer that selection again now that X11 clients may read it, for
+	 * those that fetch it only when it changes (xfreerdp). */
+	if (selunread && client_is_x11(c) && !client_is_unmanaged(c)) {
+		selunread = 0;
+		wlr_xwayland_set_seat(xwayland, seat);
+	}
+#endif
 
 	if (!client_is_unmanaged(c))
 		focused_client = c;
@@ -2969,6 +2982,7 @@ setup(void)
 	 * compositor has Xwayland support */
 	unsetenv("DISPLAY");
 #ifdef XWAYLAND
+	wl_signal_add(&seat->events.set_selection, &set_selection_x11);
 	/*
 	 * Initialise the XWayland X server.
 	 * It will be started when the first X client is started.
@@ -3626,6 +3640,14 @@ setgeometryx11(struct wl_listener *listener, void *data)
 
 	client_get_geometry(c, &c->geom);
 	wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
+}
+
+void
+selectionx11(struct wl_listener *listener, void *data)
+{
+	/* wlroots lets X11 clients read the selection only while one of them
+	 * has focus. A selection set by an X11 client is set while it has it. */
+	selunread = !focused_client || !client_is_x11(focused_client);
 }
 
 void
