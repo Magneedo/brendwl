@@ -15,7 +15,11 @@ compositor. It is dwl 0.9 (wlroots 0.20) with a few patches and a personal
   width and height in percent of the monitor, and dwl centers it.
 - **Status line for the bar.** Swallowed windows don't mark a tag as occupied,
   and each status update also lists the app IDs visible on the selected
-  monitor.
+  monitor. dwl writes one update when a change is finished, and none when it
+  would repeat the last one.
+- **Less work.** When only the cursor moved, the screen shows the last image
+  again instead of drawing a new one. A dragged window moves or resizes once
+  per frame, and windows are told a new size or state once.
 - **Virtual input.** The seat keeps its keyboard when a virtual keyboard goes
   away, and the pointer target is looked up again after the cursor moves, so
   remote and scripted input keeps working.
@@ -28,8 +32,9 @@ compositor. It is dwl 0.9 (wlroots 0.20) with a few patches and a personal
 
 ## Build and install
 
-You need wlroots 0.20, wayland, wayland-protocols, libinput, xkbcommon,
-pkg-config, and libxcb with xcb-icccm for XWayland.
+You need wlroots 0.20 with its GLES2 renderer, EGL and GLESv2 (libglvnd),
+wayland, wayland-protocols, libinput, xkbcommon, pkg-config, and libxcb with
+xcb-icccm for XWayland.
 
 ```sh
 make
@@ -39,10 +44,10 @@ doas make install
 `config.h` is bren's own: the key bindings start programs from
 [dotfiles](https://github.com/Magneedo/dotfiles) and two of them use paths
 under `/home/bren`. For your own setup, start from `config.def.h`: delete
-`config.h`, run `make`, and edit the copy it creates. `config.mk` builds with
-`-march=native`, so build on the machine that runs it, and with the hardening
-flags Arch's packages get (fortified libc calls, stack clash and control-flow
-protection, full RELRO).
+`config.h`, run `make`, and edit the copy it creates. `config.mk` makes a small
+stripped build with `-march=native`, so build on the machine that runs it. It
+keeps the hardening flags Arch's packages get (fortified libc calls, stack
+clash and control-flow protection, full RELRO).
 
 ## Use
 

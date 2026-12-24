@@ -192,6 +192,10 @@ Each status update ends with a line beginning with
 followed by space-separated application IDs on the selected monitor's
 active tags, including unfocused windows. The list is empty while locked.
 This describes tag visibility, not occlusion by other windows.
+.Pp
+An update is written when a change is finished, always as a whole, and only if
+it differs from the last one.
+A reader that falls behind gets the latest state next, not every step.
 .Ss Examples
 When there is a selected window:
 .Bd -literal -offset indent

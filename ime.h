@@ -9,7 +9,6 @@ struct input_method_relay {
 	struct text_input *active_text_input;
 
 	struct wl_list popups; /* input_method_popup.link */
-	struct wlr_scene_tree *popup_tree;
 
 	struct wl_listener new_text_input;
 	struct wl_listener new_input_method;
@@ -26,7 +25,6 @@ struct input_method_relay {
 struct input_method_popup {
 	struct wlr_input_popup_surface_v2 *popup_surface;
 	struct wlr_scene_tree *tree;
-	struct wlr_scene_tree *scene_surface;
 	struct input_method_relay *relay;
 	struct wl_list link; /* input_method_relay.popups */
 
@@ -77,35 +75,11 @@ static void handle_text_input_commit(struct wl_listener *listener, void *data);
 static void handle_text_input_destroy(struct wl_listener *listener, void *data);
 static void handle_text_input_disable(struct wl_listener *listener, void *data);
 static void handle_text_input_enable(struct wl_listener *listener, void *data);
-static Monitor *output_from_wlr_output(struct wlr_output *wlr_output);
-static Monitor *output_nearest_to(int lx, int ly);
 static void send_state_to_input_method(struct input_method_relay *relay);
 static void update_active_text_input(struct input_method_relay *relay);
 static void update_popup_position(struct input_method_popup *popup);
 static void update_popups_position(struct input_method_relay *relay);
 static void update_text_inputs_focused_surface(struct input_method_relay *relay);
-
-Monitor *
-output_from_wlr_output(struct wlr_output *wlr_output)
-{
-	Monitor *m = NULL;
-	wl_list_for_each(m, &mons, link) {
-		if (m->wlr_output == wlr_output)
-			return m;
-	}
-	return NULL;
-}
-
-Monitor *
-output_nearest_to(int lx, int ly)
-{
-	double closest_x, closest_y;
-	wlr_output_layout_closest_point(output_layout, NULL, lx, ly, &closest_x,
-			&closest_y);
-
-	return output_from_wlr_output(
-			wlr_output_layout_output_at(output_layout, closest_x, closest_y));
-}
 
 int
 keyboard_is_emulated_by_input_method(struct wlr_keyboard *keyboard,
@@ -239,6 +213,7 @@ update_popup_position(struct input_method_popup *popup)
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_tree *tree;
 	int lx, ly;
+	double x, y;
 	Monitor *output;
 	struct wlr_box output_box;
 	struct wlr_xdg_positioner_rules positioner_rules;
@@ -269,7 +244,8 @@ update_popup_position(struct input_method_popup *popup)
 		cursor_rect = (struct wlr_box){0};
 	}
 
-	output = output_nearest_to(cursor_rect.x, cursor_rect.y);
+	wlr_output_layout_closest_point(output_layout, NULL, cursor_rect.x, cursor_rect.y, &x, &y);
+	output = xytomon(x, y);
 	if (!output || !output->wlr_output->enabled)
 		return;
 
@@ -292,7 +268,6 @@ update_popup_position(struct input_method_popup *popup)
 	wlr_xdg_positioner_rules_unconstrain_box(&positioner_rules, &output_box, &popup_box);
 
 	wlr_scene_node_set_position(&popup->tree->node, popup_box.x, popup_box.y);
-	wlr_scene_node_raise_to_top(&relay->popup_tree->node);
 
 	wlr_input_popup_surface_v2_send_text_input_rectangle(
 			popup->popup_surface, &(struct wlr_box){
@@ -435,9 +410,7 @@ handle_input_method_new_popup_surface(struct wl_listener *listener,
 	wl_signal_add(&popup->popup_surface->surface->events.commit, &popup->commit);
 
 	popup->tree = wlr_scene_tree_create(layers[LyrIMPopup]);
-	popup->scene_surface = wlr_scene_subsurface_tree_create(
-			popup->tree, popup->popup_surface->surface);
-	popup->scene_surface->node.data = popup;
+	wlr_scene_subsurface_tree_create(popup->tree, popup->popup_surface->surface);
 
 	wl_list_insert(&relay->popups, &popup->link);
 
@@ -599,7 +572,6 @@ input_method_relay_create()
 	struct input_method_relay *relay = ecalloc(1, sizeof(*relay));
 	wl_list_init(&relay->text_inputs);
 	wl_list_init(&relay->popups);
-	relay->popup_tree = wlr_scene_tree_create(&scene->tree);
 
 	relay->new_text_input.notify = handle_new_text_input;
 	wl_signal_add(&text_input_manager->events.new_text_input, &relay->new_text_input);

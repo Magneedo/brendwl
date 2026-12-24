@@ -33,9 +33,12 @@ XLIBS = xcb xcb-icccm
 # gmake default 'CC=c99', we use cc.
 CC = cc
 
-# Local optimized build, with the hardening Arch's makepkg gives packages:
-# checked libc calls, stack clash and control-flow protection, full RELRO.
+# Local small build: -Os runs dwl's own code as fast as -O2 does. Drop -s from
+# LDFLAGS to debug, the code stays the same.
+# Hardened like Arch's packages: checked libc calls, stack clash and
+# control-flow protection, full RELRO.
 CPPFLAGS = -D_FORTIFY_SOURCE=3
-CFLAGS = -O2 -march=native -pipe -fomit-frame-pointer -flto=auto \
-	-fstack-clash-protection -fcf-protection
-LDFLAGS = -Wl,-O1,--as-needed,-z,relro,-z,now -flto=auto
+CFLAGS = -Os -march=native -pipe -fomit-frame-pointer -flto=auto -fno-plt \
+	-fno-asynchronous-unwind-tables -fstack-clash-protection -fcf-protection
+LDFLAGS = -Wl,-O1,--as-needed,-z,relro,-z,now,-z,pack-relative-relocs \
+	-Wl,--build-id=none -flto=auto -s

@@ -114,6 +114,17 @@ end:
 	return type;
 }
 
+/* Every wlr_scene setter walks the whole scene. After writing several fields
+ * of a node or its children directly, have it do so once. It uses the old
+ * position only to skip calls that change nothing. */
+static inline void
+scene_node_changed(struct wlr_scene_node *node)
+{
+	int x = node->x;
+	node->x = ~x;
+	wlr_scene_node_set_position(node, x, node->y);
+}
+
 /* The others */
 static inline void
 client_activate_surface(struct wlr_surface *s, int activated)
@@ -126,25 +137,25 @@ client_activate_surface(struct wlr_surface *s, int activated)
 		return;
 	}
 #endif
-	if ((toplevel = wlr_xdg_toplevel_try_from_wlr_surface(s)))
+	if ((toplevel = wlr_xdg_toplevel_try_from_wlr_surface(s))
+			&& toplevel->scheduled.activated != activated)
 		wlr_xdg_toplevel_set_activated(toplevel, activated);
 }
 
-static inline uint32_t
+static inline void
 client_set_bounds(Client *c, int32_t width, int32_t height)
 {
+	struct wlr_xdg_toplevel *toplevel;
 #ifdef XWAYLAND
 	if (client_is_x11(c))
-		return 0;
+		return;
 #endif
-	if (wl_resource_get_version(c->surface.xdg->toplevel->resource) >=
+	toplevel = c->surface.xdg->toplevel;
+	if (wl_resource_get_version(toplevel->resource) >=
 			XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION && width >= 0 && height >= 0
-			&& (c->bounds.width != width || c->bounds.height != height)) {
-		c->bounds.width = width;
-		c->bounds.height = height;
-		return wlr_xdg_toplevel_set_bounds(c->surface.xdg->toplevel, width, height);
-	}
-	return 0;
+			&& (toplevel->scheduled.bounds.width != width
+				|| toplevel->scheduled.bounds.height != height))
+		wlr_xdg_toplevel_set_bounds(toplevel, width, height);
 }
 
 static inline const char *
@@ -269,58 +280,6 @@ client_is_float_type(Client *c)
 			(min.width == max.width || min.height == max.height));
 }
 
-static inline int
-client_is_rendered_on_mon(Client *c, Monitor *m)
-{
-	/* This is needed for when you don't want to check formal assignment,
-	 * but rather actual displaying of the pixels.
-	 * Usually VISIBLEON suffices and is also faster. */
-	struct wlr_surface_output *s;
-	int unused_lx, unused_ly;
-	if (!wlr_scene_node_coords(&c->scene->node, &unused_lx, &unused_ly))
-		return 0;
-	wl_list_for_each(s, &client_surface(c)->current_outputs, link)
-		if (s->output == m->wlr_output)
-			return 1;
-	return 0;
-}
-
-static inline int
-client_is_stopped(Client *c)
-{
-	int pid;
-	siginfo_t in = {0};
-#ifdef XWAYLAND
-	if (client_is_x11(c))
-		return 0;
-#endif
-
-	wl_client_get_credentials(c->surface.xdg->client->client, &pid, NULL, NULL);
-	if (waitid(P_PID, pid, &in, WNOHANG|WCONTINUED|WSTOPPED|WNOWAIT) < 0) {
-		/* This process is not our child process, while is very unlikely that
-		 * it is stopped, in order to do not skip frames, assume that it is. */
-		if (errno == ECHILD)
-			return 1;
-	} else if (in.si_pid) {
-		if (in.si_code == CLD_STOPPED || in.si_code == CLD_TRAPPED)
-			return 1;
-		if (in.si_code == CLD_CONTINUED)
-			return 0;
-	}
-
-	return 0;
-}
-
-static inline int
-client_is_unmanaged(Client *c)
-{
-#ifdef XWAYLAND
-	if (client_is_x11(c))
-		return c->surface.xwayland->override_redirect;
-#endif
-	return 0;
-}
-
 static inline void
 client_notify_enter(struct wlr_surface *s, struct wlr_keyboard *kb)
 {
@@ -354,8 +313,11 @@ static inline void
 client_set_border_color(Client *c, const float color[static 4])
 {
 	int i;
+	if (!memcmp(c->border[0]->color, color, sizeof(c->border[0]->color)))
+		return;
 	for (i = 0; i < 4; i++)
-		wlr_scene_rect_set_color(c->border[i], color);
+		memcpy(c->border[i]->color, color, sizeof(c->border[i]->color));
+	scene_node_changed(&c->border[0]->node.parent->node);
 }
 
 static inline void
@@ -378,8 +340,9 @@ client_set_scale(struct wlr_surface *s, float scale)
 }
 
 static inline void
-client_set_size(Client *c, uint32_t width, uint32_t height)
+client_set_size(Client *c, int32_t width, int32_t height)
 {
+	struct wlr_xdg_toplevel *toplevel;
 #ifdef XWAYLAND
 	if (client_is_x11(c)) {
 		wlr_xwayland_surface_configure(c->surface.xwayland,
@@ -387,9 +350,9 @@ client_set_size(Client *c, uint32_t width, uint32_t height)
 		return;
 	}
 #endif
-	if ((int32_t)width != c->surface.xdg->toplevel->current.width
-			|| (int32_t)height != c->surface.xdg->toplevel->current.height)
-		wlr_xdg_toplevel_set_size(c->surface.xdg->toplevel, (int32_t)width, (int32_t)height);
+	toplevel = c->surface.xdg->toplevel;
+	if (width != toplevel->scheduled.width || height != toplevel->scheduled.height)
+		wlr_xdg_toplevel_set_size(toplevel, width, height);
 }
 
 static inline void
@@ -418,14 +381,15 @@ client_set_suspended(Client *c, int suspended)
 		return;
 #endif
 
-	wlr_xdg_toplevel_set_suspended(c->surface.xdg->toplevel, suspended);
+	if (c->surface.xdg->toplevel->scheduled.suspended != suspended)
+		wlr_xdg_toplevel_set_suspended(c->surface.xdg->toplevel, suspended);
 }
 
 static inline int
 client_wants_focus(Client *c)
 {
 #ifdef XWAYLAND
-	return client_is_unmanaged(c)
+	return c->isunmanaged
 		&& wlr_xwayland_surface_override_redirect_wants_focus(c->surface.xwayland)
 		&& wlr_xwayland_surface_icccm_input_model(c->surface.xwayland) != WLR_ICCCM_INPUT_MODEL_NONE;
 #endif
