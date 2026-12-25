@@ -17,6 +17,8 @@ compositor. It is dwl 0.9 (wlroots 0.20) with a few patches and a personal
   and each status update also lists the app IDs visible on the selected
   monitor. dwl writes one update when a change is finished, and none when it
   would repeat the last one.
+- **IPC.** A bar can take the status over the `dwl-ipc-unstable-v2` protocol, as
+  events for what changed, and switch tags with it.
 - **Less work.** When only the cursor moved, the screen shows the last image
   again instead of drawing a new one. A dragged window moves or resizes once
   per frame, and windows are told a new size or state once.
@@ -57,9 +59,9 @@ dwl -s your-startup-script
 
 dwl runs the script and writes its status to the script's standard input,
 which is where a bar such as [brendwlb](https://github.com/Magneedo/brendwlb)
-reads it. `man ./dwl.1` describes the options; its key table is upstream's,
-and the keys this build uses are in `config.h` (`config.def.h` for the
-defaults).
+reads it, unless it uses the IPC protocol (`dwlb -ipc`). `man ./dwl.1`
+describes the options; its key table is upstream's, and the keys this build
+uses are in `config.h` (`config.def.h` for the defaults).
 
 ## Test
 

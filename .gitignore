@@ -3,6 +3,8 @@ dwl
 
 # generated protocol headers from make
 cursor-shape-v1-protocol.h
+dwl-ipc-unstable-v2-protocol.c
+dwl-ipc-unstable-v2-protocol.h
 ext-image-copy-capture-v1-protocol.h
 pointer-constraints-unstable-v1-protocol.h
 wlr-layer-shell-unstable-v1-protocol.h

@@ -196,6 +196,13 @@ This describes tag visibility, not occlusion by other windows.
 An update is written when a change is finished, always as a whole, and only if
 it differs from the last one.
 A reader that falls behind gets the latest state next, not every step.
+.Pp
+Clients can get the same status over the Wayland protocol
+.Em dwl-ipc-unstable-v2
+instead, and switch tags with it.
+While one does so for a monitor, standard output leaves that monitor out; the
+.Em visible
+line always comes.
 .Ss Examples
 When there is a selected window:
 .Bd -literal -offset indent

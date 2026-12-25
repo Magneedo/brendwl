@@ -83,6 +83,7 @@
 #include <xcb/xcb_icccm.h>
 #endif
 
+#include "dwl-ipc-unstable-v2-protocol.h"
 #include "xdg-shell-protocol.h"
 #include "util.h"
 
@@ -485,6 +486,8 @@ static int selunread; /* selection set while no X11 client could read it */
 
 #include "ime.h"
 
+#include "ipc.h"
+
 /* function implementations */
 void
 addlistener(struct wl_signal *signal, wl_notify_func_t notify)
@@ -867,7 +870,13 @@ cleanupmon(struct wl_listener *listener, void *data)
 {
 	Monitor *m = wl_container_of(listener, m, destroy);
 	LayerSurface *l, *tmp;
+	IpcOutput *o;
 	size_t i;
+
+	wl_list_for_each(o, &ipcoutputs, link) {
+		if (o->m == m)
+			o->m = NULL;
+	}
 
 	/* m->layers[i] are intentionally not unlinked */
 	for (i = 0; i < LENGTH(m->layers); i++) {
@@ -2857,6 +2866,9 @@ setup(void)
 
     wlr_xdg_output_manager_v1_create(dpy, output_layout);
 
+	wl_list_init(&ipcoutputs);
+	wl_global_create(dpy, &zdwl_ipc_manager_v2_interface, 2, NULL, ipcbind);
+
 	/* Configure a listener to be notified when new outputs are available on the
 	 * backend. */
 	wl_list_init(&mons);
@@ -3510,17 +3522,24 @@ writestatus(void *data)
 	char *buf;
 	size_t len;
 	uint32_t occ, urg;
+	IpcOutput *o;
 	Monitor *m;
 	Client *c;
 	FILE *f;
 
 	status_idle = NULL;
+	wl_list_for_each(o, &ipcoutputs, link) {
+		if (o->m)
+			ipcstatus(o);
+	}
 	/* The reader is slow: flushstatus() comes back when it has the last one */
 	if (status_fd)
 		return;
 	if (!(f = open_memstream(&buf, &len)))
 		return;
 	wl_list_for_each(m, &mons, link) {
+		if (ipcserves(m))
+			continue; /* its bar has it already */
 		occ = urg = 0;
 		wl_list_for_each(c, &clients, link) {
 			if (c->mon != m || c->swallowedby)
