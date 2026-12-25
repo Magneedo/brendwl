@@ -1,0 +1,39 @@
+#!/bin/busybox sh
+# First program in the VM of vm.sh: mounts, two displays with cursor planes, then one dwl session.
+B=/bin/busybox; . /env; export TESTS
+$B mkdir -p /proc /sys /dev /tmp /run /usr /etc /var /root
+$B mount -t proc proc /proc; $B mount -t sysfs sys /sys; $B mount -t devtmpfs dev /dev
+$B mkdir -p /dev/pts /dev/shm; $B mount -t devpts devpts /dev/pts
+for t in /dev/shm /run /tmp; do $B mount -t tmpfs tmp $t; done
+$B mkdir -p "$TESTS" # after /tmp, it can be in there
+$B mount -t virtiofs usr /usr -o ro; $B mount -t virtiofs tests "$TESTS"
+$B ln -s usr/lib /lib; $B ln -s usr/lib /lib64; $B ln -s usr/bin /sbin; $B ln -s busybox /bin/sh
+echo 'root:x:0:0:root:/root:/bin/sh' >/etc/passwd
+i=0; for g in root tty disk lp kmem dialout uucp cdrom tape kvm optical storage audio input video \
+	render sgx clock; do echo "$g:x:$i:"; i=$((i + 1)); done >/etc/group
+$B ip link set lo up; $B insmod /mod/vkms.ko create_default_dev=0
+export PATH=/usr/bin:/bin HOME=/root XDG_RUNTIME_DIR=/run/x; mkdir -p -m 700 /run/x /run/shots
+udevd --daemon; udevadm trigger --action=add; udevadm settle -t 5
+seatd -l error & sleep 0.1
+
+mount -t configfs none /sys/kernel/config 2>/dev/null; mount -t debugfs none /sys/kernel/debug
+V=/sys/kernel/config/vkms/two; mkdir -p $V
+for i in 0 1; do
+	mkdir $V/crtcs/c$i $V/encoders/e$i $V/connectors/k$i $V/planes/p$i $V/planes/q$i
+	echo 1 >$V/planes/p$i/type; echo 2 >$V/planes/q$i/type
+	ln -s $V/crtcs/c$i $V/planes/p$i/possible_crtcs/; ln -s $V/crtcs/c$i $V/planes/q$i/possible_crtcs/
+	ln -s $V/crtcs/c$i $V/encoders/e$i/possible_crtcs/
+	ln -s $V/encoders/e$i $V/connectors/k$i/possible_encoders/
+done
+echo 1 >$V/enabled; udevadm settle -t 3; sleep 0.2
+for c in /dev/dri/card*; do WLR_DRM_DEVICES=$c; done
+for i in 0 1; do echo auto >/sys/kernel/debug/dri/0/crtc-$i/crc/control; done
+export WLR_DRM_DEVICES LIBSEAT_BACKEND=seatd SEATD_VTBOUND=0 WLR_RENDERER_ALLOW_SOFTWARE=1 \
+	XKB_DEFAULT_LAYOUT=us KMS=1 V OUTP=Virtual- STATUS=/run/status SHOTS=/run/shots
+cat >/run/go <<IN
+exec 3<&0; cat <&3 >/run/status & exec 3<&-
+sleep 0.4; $TESTS/out/$client >/run/log 2>$o/err; kill -TERM \$PPID
+IN
+"$d" -s 'exec sh /run/go' 2>"$o/dwl.err"
+cp /run/log /run/status "$o/"; cp /run/shots/*.png "$o/shots/"
+$B sync; $B poweroff -f

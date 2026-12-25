@@ -61,6 +61,12 @@ reads it. `man ./dwl.1` describes the options; its key table is upstream's,
 and the keys this build uses are in `config.h` (`config.def.h` for the
 defaults).
 
+## Test
+
+`tests/run.sh` compares a new build with the installed one and tries to crash
+it, without touching your desktop. [tests/README.md](tests/README.md) explains
+it and lists what to check when moving to a new wlroots.
+
 ## Related
 
 - [brendwlb](https://github.com/Magneedo/brendwlb): the bar.
