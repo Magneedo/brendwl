@@ -55,8 +55,9 @@ xdg-shell-protocol.h:
 	$(WAYLAND_SCANNER) server-header \
 		$(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
 
+# Never over one that is there, not even with make -B.
 config.h:
-	cp config.def.h $@
+	[ -e $@ ] || cp config.def.h $@
 clean:
 	rm -f dwl *.o *-protocol.h *-protocol.c
 

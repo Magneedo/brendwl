@@ -2,8 +2,9 @@
 # run.sh [parity|crash|fault|kms]...: test the dwl built in this folder against the installed one.
 # Every session is private and has no real screen or input: it never touches the running desktop.
 #   parity  same input to both: screens, status, sizes, focus, clipboard, input method, capture
-#   crash   rough random sessions, and 44 badly behaved clients, in the new one
-#   fault   a slow status reader, and a display that refuses a third of all frames, in the new one
+#   crash   rough random sessions, and badly behaved clients, in the new one
+#   fault   a slow status reader, and a display that refuses a third of all frames, in the new one;
+#           and make -B, which must leave config.h alone
 #   kms     parity on two virtual displays with hardware cursors, in a VM (needs /dev/kvm)
 # Default: parity crash fault. OLD= another binary to compare with. SEEDS="1 2" other random sessions.
 set -u
@@ -59,15 +60,18 @@ crash() {
 	for s in ${SEEDS:-5 6 7}; do
 		finished hard$s; result $? "rough session $s: $(grep -c '^==' "$O/hard$s/log") steps"
 	done
-	i=0; while [ $i -lt 44 ]; do
+	cases=$("$O/abuse"); i=0; while [ $i -lt $cases ]; do
 		TMO=25 session new abuse$i abuse $i & i=$((i + 1)); [ $((i % 8)) = 0 ] && wait
 	done; wait
-	i=0 dead=; while [ $i -lt 44 ]; do
+	i=0 dead=; while [ $i -lt $cases ]; do
 		grep -qx alive "$O/abuse$i/log" || dead="$dead $i"; i=$((i + 1))
 	done
-	[ -z "$dead" ]; result $? "44 badly behaved clients${dead:+, died at$dead}"
+	[ "${cases:-0}" -gt 0 ] && [ -z "$dead" ]; result $? "$cases badly behaved clients${dead:+, failed at$dead}"
 }
 fault() {
+	fresh config; cp ../Makefile ../config.mk ../config.def.h "$O/config" && echo mine >"$O/config/config.h"
+	make -s -B -C "$O/config" config.h && [ "$(cat "$O/config/config.h")" = mine ]
+	result $? "make -B keeps config.h"
 	fresh slow
 	env OUT="$O/slow/log" XDG_RUNTIME_DIR="$O/slow/run" WLR_BACKENDS=headless \
 		WLR_LIBINPUT_NO_DEVICES=1 \

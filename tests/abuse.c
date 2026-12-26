@@ -1,5 +1,5 @@
 /* abuse CASE: a client that dies, or uses objects in an order that few apps do; then a normal
- * client checks that the compositor still works. */
+ * client checks that the compositor still works. Without CASE: print how many there are. */
 #define main session_main
 #include "session.c"
 #undef main
@@ -43,7 +43,7 @@ static void mkpop(Win *w, struct xdg_surface *parent, struct wl_surface **s, str
 	*p = xdg_surface_get_popup(*x, parent, q);
 	xdg_positioner_destroy(q);
 }
-static int pconf;
+static int pconf, failed;
 static void xc2(void *d, struct xdg_surface *x, uint32_t s)
 {
 	pconf++;
@@ -71,7 +71,7 @@ static void lt2(void *d, struct ext_foreign_toplevel_list_v1 *l,
 }
 static void lf2(void *d, struct ext_foreign_toplevel_list_v1 *l) {}
 static const struct ext_foreign_toplevel_list_v1_listener fll2 = {lt2, lf2};
-#define CASES 44
+#define CASES 46
 static const char *name[CASES] = {"popup destroyed before any commit",
 				  "popup on a window never shown",
 				  "popup on a hidden window",
@@ -115,7 +115,9 @@ static const char *name[CASES] = {"popup destroyed before any commit",
 				  "killed while fullscreen on another tag",
 				  "popup surface used again",
 				  "lock without surfaces, killed twice",
-				  "terminal killed while it is swallowed"};
+				  "terminal killed while it is swallowed",
+				  "keys that no keyboard has, held",
+				  "shortcut held while locking"};
 static void run_(int n)
 {
 	Win *a = NULL, *b = NULL, *l = NULL;
@@ -733,6 +735,34 @@ static void run_(int n)
 		pump(300);
 		die_();
 	}
+	case 44:
+		zwp_virtual_keyboard_v1_key(vk, now(), KEY_MAX + 1, 1);
+		zwp_virtual_keyboard_v1_key(vk, now(), 100000000, 1);
+		wl_display_roundtrip(dpy);
+		b = top("plain2", NULL, 0); /* its focus comes with the held keys */
+		pump(80);
+		zwp_virtual_keyboard_v1_key(vk, now(), 100000000, 0);
+		zwp_virtual_keyboard_v1_key(vk, now(), KEY_MAX + 1, 0);
+		break;
+	case 45: {
+		int w;
+		top("plain2", NULL, 0);
+		pump(80);
+		md(LOGO);
+		zwp_virtual_keyboard_v1_key(vk, now(), KEY_L, 1); /* one step */
+		lk = ext_session_lock_manager_v1_lock(lockm);
+		ext_session_lock_v1_add_listener(lk, &sl, NULL);
+		pump(80);
+		w = a->cw;
+		pump(600); /* past the repeat delay */
+		zwp_virtual_keyboard_v1_key(vk, now(), KEY_L, 0);
+		md(0);
+		ext_session_lock_v1_unlock_and_destroy(lk);
+		pump(80);
+		printf("   locked %d, width %d, then %d\n", locked_, w, a->cw);
+		failed = !locked_ || a->cw != w;
+		break;
+	}
 	}
 	pump(40);
 	for (int i = 0; i < N; i++)
@@ -743,11 +773,13 @@ static void run_(int n)
 }
 int main(int argc, char **argv)
 {
-	int n = atoi(argv[1]), st = 0, ok = 0;
+	int n = argc > 1 ? atoi(argv[1]) : 0, st = 0, ok = 0;
 	Win *a;
 	char pp[16];
 	pid_t c;
 	uint32_t e;
+	if (argc < 2)
+		return printf("%d\n", CASES) < 0;
 	{
 		char f[64], b[200] = "";
 		snprintf(f, 64, "/proc/%d/stat", getppid());
@@ -768,7 +800,7 @@ int main(int argc, char **argv)
 		alarm(12);
 		run_(n);
 		fflush(stdout);
-		_exit(0);
+		_exit(failed);
 	}
 	waitpid(c, &st, 0);
 	usleep(50000);
@@ -792,7 +824,8 @@ int main(int argc, char **argv)
 	while (!a->b && now() < e)
 		pump(10);
 	pump(60);
-	ok = a->b && kf == a;
+	/* Up to 43 a client may die, often on purpose. After that it must succeed. */
+	ok = a->b && kf == a && (n < 44 || !st);
 	if (n == 20) {
 		xopen();
 		XW *w = xtop(0, NULL);
@@ -803,7 +836,7 @@ int main(int argc, char **argv)
 	key(LOGO, KEY_F);
 	pump(60);
 	sh("grim -t ppm - | wc -c");
-	printf("%s\n", ok ? "alive" : "alive, but the new window has no focus");
+	printf("%s\n", ok ? "alive" : "alive, but the case failed or the new window has no focus");
 	fflush(stdout);
 	return 0;
 }

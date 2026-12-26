@@ -1886,6 +1886,10 @@ keypress(struct wl_listener *listener, void *data)
 	xkb_layout_index_t layout = xkb_state_key_get_layout(kb->xkb_state, keycode);
 	int handled = 0;
 
+	/* A virtual keyboard can send any number, consumed[] has only real keys */
+	if (event->keycode > KEY_MAX)
+		return;
+
 	// Get the keysyms for level 0 (normal) and level 1 (shifted)
 	// Only one keysym for each level:
 	// multiple keysyms per keycode don't really exist in the real world
@@ -1949,7 +1953,8 @@ int
 keyrepeat(void *data)
 {
 	KeyboardGroup *group = data;
-	if (group->wlr_group->keyboard.repeat_info.rate <= 0)
+	/* A shortcut held while the session locks must not go on behind the lock */
+	if (locked || group->wlr_group->keyboard.repeat_info.rate <= 0)
 		return 0;
 
 	wl_event_source_timer_update(group->key_repeat_source,
